@@ -56,15 +56,25 @@
     banner._t = setTimeout(() => { banner.style.opacity = '0'; }, 2200);
   }
 
+  const flashState = new WeakMap();
   function flashField(el) {
     if (!settings.highlightField || !el || !el.style) return;
-    const prevOutline = el.style.outline;
-    const prevOffset = el.style.outlineOffset;
-    el.style.outline = '2px solid #e03131';
-    el.style.outlineOffset = '1px';
-    setTimeout(() => {
-      el.style.outline = prevOutline;
-      el.style.outlineOffset = prevOffset;
+
+    let state = flashState.get(el);
+    if (!state) {
+      // שומרים את הערך המקורי פעם אחת בלבד (בפעם הראשונה שמדגישים אלמנט
+      // זה) - כך שאם מתריעים כמה פעמים ברצף, לא "שוכחים" מה היה שם באמת
+      // ותקועים עם הצבע האדום
+      state = { origBoxShadow: el.style.boxShadow, timer: null };
+      flashState.set(el, state);
+    }
+
+    clearTimeout(state.timer);
+    el.style.transition = 'box-shadow .15s ease-out';
+    el.style.boxShadow = '0 0 0 2px #e03131';
+    state.timer = setTimeout(() => {
+      el.style.boxShadow = state.origBoxShadow;
+      state.timer = null;
     }, 500);
   }
 
@@ -124,6 +134,18 @@
     return null;
   }
 
+  // מוצא את אלמנט ה-contenteditable העליון ביותר (השורש) שמכיל את הצומת
+  // הנתון - כלומר את כל תיבת העריכה, לא רק את ה-span/צומת הפנימי הקטן
+  // שבו נמצא הסמן ברגע נתון
+  function findEditableRoot(node) {
+    let root = node;
+    while (root && !(root.nodeType === Node.ELEMENT_NODE && root.isContentEditable &&
+           (!root.parentElement || !root.parentElement.isContentEditable))) {
+      root = root.parentNode;
+    }
+    return root || null;
+  }
+
   function getCurrentWord(target) {
     if (target && typeof target.value === 'string' && typeof target.selectionStart === 'number') {
       const pos = target.selectionStart;
@@ -140,11 +162,7 @@
     if (!sel || !sel.rangeCount) return '';
     const range = sel.getRangeAt(0).cloneRange();
 
-    let root = range.startContainer;
-    while (root && !(root.nodeType === Node.ELEMENT_NODE && root.isContentEditable &&
-           (!root.parentElement || !root.parentElement.isContentEditable))) {
-      root = root.parentNode;
-    }
+    const root = findEditableRoot(range.startContainer);
     if (!root) return '';
 
     const preRange = document.createRange();
@@ -168,6 +186,16 @@
     return !!el.isContentEditable;
   }
 
+  function getHighlightTarget(el) {
+    if (el && typeof el.value === 'string') return el; // input/textarea - כבר האלמנט הנכון
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount) {
+      const root = findEditableRoot(sel.getRangeAt(0).startContainer);
+      if (root) return root;
+    }
+    return el;
+  }
+
   function handleInput(e) {
     if (!settings.enabled) return;
     const el = e.target;
@@ -185,7 +213,7 @@
       lastAlertedWord = key;
       beep();
       showBanner(word, result.hebrew);
-      flashField(el);
+      flashField(getHighlightTarget(el));
     }
   }
 
